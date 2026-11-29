@@ -9082,8 +9082,7 @@ app.listen(PORT, () => {
   const https = require('https');
   const PING_INTERVAL_MS = 12 * 60 * 1000; // every 12 minutes
   const KEEP_ALIVE_URLS = [
-    'https://skinssence-api-1.onrender.com/ping',
-    'https://skinssence-feedback.onrender.com'
+    'https://skinssence-api-ekmv.onrender.com/lite'
   ];
 
   setInterval(() => {

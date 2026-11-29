@@ -54,9 +54,7 @@ Thank you for visiting Skinssence Laser & Skincare Clinic!
 
 Could you please share your quick feedback on Google? It takes less than 10 seconds:
 
-👉 https://skinssence-feedback.onrender.com
-
-(Your review is already prepared — when you tap Submit, simply long-press & tap "Paste" on Google).
+👉 https://g.page/r/CeJjh7hjuRReEBM/review
 
 — Dr. Ashima Madan & Team Skinssence`;
 };
