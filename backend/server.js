@@ -2360,12 +2360,12 @@ app.get('/api/visits/:id/details', authenticateToken, async (req, res) => {
     const meds = await db.allAsync('SELECT * FROM medicines WHERE visit_id = ? ORDER BY id ASC', [visitId]);
     const payments = await db.allAsync('SELECT * FROM payments WHERE visit_id = ? ORDER BY id ASC', [visitId]);
 
-    // Check edit permission: Allow all authenticated users (Staff, Reception, Doctor, Admin)
-    // with audit reason tracked, so patient exchanges/returns are never blocked
+    // Check edit permission: Today's bill editable by Staff + Admin/Doctor; past bills editable by Admin/Doctor only
     const role = (req.user?.role || '').toUpperCase();
     const isPrivileged = (role === 'ADMIN' || role === 'DOCTOR');
     const isToday = isTodayIST(visit.visit_date || visit.created_at);
-    const canEdit = true;
+    const canEdit = isToday || isPrivileged;
+    const restrictionReason = canEdit ? null : "Staff can only edit today's bills. Past bills can only be edited by Admin/Doctor.";
 
     res.json({
       visit,
@@ -2378,10 +2378,10 @@ app.get('/api/visits/:id/details', authenticateToken, async (req, res) => {
       procedures: procs || [],
       medicines: meds || [],
       payments: payments || [],
-      canEdit: true,
+      canEdit,
       isToday,
       userRole: role,
-      restrictionReason: null
+      restrictionReason
     });
   } catch (err) {
     console.error('Error fetching visit details:', err);
@@ -2403,6 +2403,12 @@ app.put('/api/visits/:id', authenticateToken, async (req, res) => {
 
     const visitDate = existingVisit.visit_date || existingVisit.created_at;
     const isToday = isTodayIST(visitDate);
+
+    if (!isToday && !isPrivileged) {
+      return res.status(403).json({
+        error: "Permission denied: Staff can only edit today's bills. Past bills can only be edited by Admin/Doctor."
+      });
+    }
 
     const {
       consultation_fee,
@@ -8549,19 +8555,29 @@ app.post('/api/admin/pharmacy/sales/:visit_id/items', authenticateToken, async (
 });
 
 // 3. Remove duplicate or accidental medicine line item from a pharmacy sale
-app.delete('/api/admin/pharmacy/sales/:visit_id/items/:medicine_id', authenticateToken, (req, res) => {
+app.delete('/api/admin/pharmacy/sales/:visit_id/items/:medicine_id', authenticateToken, async (req, res) => {
   const role = req.user?.role ? req.user.role.toUpperCase() : '';
-  if (role !== 'ADMIN' && role !== 'DOCTOR') {
-    return res.status(403).json({ error: 'Access denied. Admin or Doctor role required.' });
-  }
+  const isPrivileged = (role === 'ADMIN' || role === 'DOCTOR');
 
   const visitId = parseInt(req.params.visit_id, 10);
   const medicineId = parseInt(req.params.medicine_id, 10);
   const restoreStock = req.body?.restore_stock !== false; // default true
-  const reason = req.body?.reason || 'Admin removed duplicate/accidental medicine line item';
+  const reason = req.body?.reason || 'Duplicate/accidental medicine line item removed';
 
   if (!visitId || !medicineId) {
     return res.status(400).json({ error: 'Invalid visit ID or medicine ID' });
+  }
+
+  try {
+    const existingVisit = await db.getAsync('SELECT * FROM visits WHERE id = ?', [visitId]);
+    if (!existingVisit) return res.status(404).json({ error: 'Visit not found' });
+
+    const isToday = isTodayIST(existingVisit.visit_date || existingVisit.created_at);
+    if (!isPrivileged && !isToday) {
+      return res.status(403).json({ error: "Permission denied: Staff can only edit today's pharmacy bills. Past bills require Admin/Doctor." });
+    }
+  } catch (errCheck) {
+    return res.status(500).json({ error: errCheck.message });
   }
 
   // 1. Verify item exists for this visit
@@ -8745,6 +8761,24 @@ app.post('/api/admin/google-sync-test', authenticateToken, async (req, res) => {
     const result = await googleContactsService.syncPatientContact(testPatient);
     res.json(result);
   } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Backfill all patients missing from Google Contacts (Admin/Doctor)
+app.post('/api/admin/google-sync-all', authenticateToken, async (req, res) => {
+  const role = (req.user?.role || '').toUpperCase();
+  if (role !== 'ADMIN' && role !== 'DOCTOR') {
+    return res.status(403).json({ error: 'Access denied' });
+  }
+  try {
+    const patients = await db.allAsync(
+      "SELECT id, skinssence_id, first_name, last_name, mobile, dob, gender, email, city FROM patients WHERE mobile IS NOT NULL AND TRIM(mobile) != '' ORDER BY id DESC"
+    );
+    const result = await googleContactsService.syncAllMissingPatients(patients || []);
+    res.json(result);
+  } catch (err) {
+    console.error('[GoogleSync All Error]', err);
     res.status(500).json({ error: err.message });
   }
 });
@@ -9082,7 +9116,7 @@ app.listen(PORT, () => {
   const https = require('https');
   const PING_INTERVAL_MS = 12 * 60 * 1000; // every 12 minutes
   const KEEP_ALIVE_URLS = [
-    'https://skinssence-api-ekmv.onrender.com/lite'
+    'https://skinssence-api-1.onrender.com/lite'
   ];
 
   setInterval(() => {

@@ -16,7 +16,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import axios from 'axios';
 import { Ionicons } from '@expo/vector-icons';
 
-const API_BASE_URL = 'https://skinssence-api-ekmv.onrender.com';
+const API_BASE_URL = 'https://skinssence-api-1.onrender.com';
 
 const QUICK_PROCEDURES = [
   { name: 'Hydrafacial', defaultAmount: 2500 },
@@ -859,11 +859,11 @@ export default function EditBillModal({ visible, visitId, initialVisit, initialP
                           {/* Unit Rate */}
                           <View style={styles.medCardPriceCol}>
                             <Text style={styles.medControlLabel}>Rate (₹/unit)</Text>
-                            <TextInput
-                              style={[styles.rateInputBox, !canEdit && styles.disabledInput]}
-                              keyboardType="numeric"
-                              value={String(unitPriceVal)}
-                              onChangeText={(val) => {
+                              <TextInput
+                                style={[styles.rateInputBox, !canEdit && styles.disabledInput]}
+                                keyboardType="numeric"
+                                value={med.unitPrice !== undefined ? String(med.unitPrice) : String(unitPriceVal)}
+                                onChangeText={(val) => {
                                 const uP = parseFloat(val) || 0;
                                 handleMedicineChange(mIdx, 'unitPrice', val);
                                 handleMedicineChange(mIdx, 'amount', String(Math.round(currentQty * uP)));

@@ -22,6 +22,7 @@ export default function DoctorDashboard({ navigation }) {
   const [followupModalVisible, setFollowupModalVisible] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [backupLoading, setBackupLoading] = useState(false);
+  const [syncContactsLoading, setSyncContactsLoading] = useState(false);
   const [clinicQrStatus, setClinicQrStatus] = useState({ completed: true, count: 0 });
 
   const checkHourlyReminder = async (count) => {
@@ -46,8 +47,8 @@ export default function DoctorDashboard({ navigation }) {
 
       const token = await AsyncStorage.getItem('userToken');
       const [analyticsRes, todayRes] = await Promise.all([
-        axios.get('https://skinssence-api-ekmv.onrender.com/api/inventory/analytics', { headers: { Authorization: `Bearer ${token}` } }),
-        axios.get('https://skinssence-api-ekmv.onrender.com/api/dashboard/today', { headers: { Authorization: `Bearer ${token}` } })
+        axios.get('https://skinssence-api-1.onrender.com/api/inventory/analytics', { headers: { Authorization: `Bearer ${token}` } }),
+        axios.get('https://skinssence-api-1.onrender.com/api/dashboard/today', { headers: { Authorization: `Bearer ${token}` } })
       ]);
       if (analyticsRes.data && analyticsRes.data.expiringSoon) {
         setExpiringItems(analyticsRes.data.expiringSoon);
@@ -107,7 +108,7 @@ export default function DoctorDashboard({ navigation }) {
       const todayStr = new Date().toISOString().split('T')[0];
       const filename = `Skinssence_Backup_${todayStr}.xlsx`;
       const fileUri = `${FileSystem.documentDirectory}${filename}`;
-      const downloadUrl = 'https://skinssence-api-ekmv.onrender.com/api/admin/backup';
+      const downloadUrl = 'https://skinssence-api-1.onrender.com/api/admin/backup';
 
       const downloadResult = await FileSystem.downloadAsync(downloadUrl, fileUri, {
         headers: {
@@ -137,6 +138,35 @@ export default function DoctorDashboard({ navigation }) {
       );
     } finally {
       setBackupLoading(false);
+    }
+  };
+
+  const handleSyncGoogleContacts = async () => {
+    try {
+      setSyncContactsLoading(true);
+      const token = await AsyncStorage.getItem('userToken');
+      const res = await axios.post(
+        'https://skinssence-api-1.onrender.com/api/admin/google-sync-all',
+        {},
+        {
+          headers: { Authorization: `Bearer ${token}` },
+          timeout: 120000
+        }
+      );
+      const data = res.data || {};
+      if (data.success) {
+        Alert.alert(
+          'Google Contacts Sync Complete',
+          `Total Patients: ${data.totalPatients}\nNewly Saved: ${data.synced}\nAlready Saved / Skipped: ${data.skipped}\nFailed: ${data.failed || 0}`
+        );
+      } else {
+        Alert.alert('Google Sync Notice', data.error || data.reason || 'Could not sync contacts.');
+      }
+    } catch (e) {
+      console.log('Error syncing Google Contacts:', e);
+      Alert.alert('Sync Failed', e.response?.data?.error || e.message || 'Could not reach server.');
+    } finally {
+      setSyncContactsLoading(false);
     }
   };
 
@@ -323,6 +353,20 @@ export default function DoctorDashboard({ navigation }) {
               </View>
             ) : (
               <Text style={[styles.listText, {color: '#166534', fontWeight: 'bold'}]}>Export Clinic Data (.xlsx)</Text>
+            )}
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.listItem, {backgroundColor: '#e0f2fe'}, syncContactsLoading && {opacity: 0.7}]}
+            onPress={handleSyncGoogleContacts}
+            disabled={syncContactsLoading}
+          >
+            {syncContactsLoading ? (
+              <View style={{flexDirection: 'row', alignItems: 'center'}}>
+                <ActivityIndicator size="small" color="#0369a1" style={{marginRight: 8}} />
+                <Text style={[styles.listText, {color: '#0369a1', fontWeight: 'bold'}]}>Syncing Patients to Google Contacts...</Text>
+              </View>
+            ) : (
+              <Text style={[styles.listText, {color: '#0369a1', fontWeight: 'bold'}]}>📇 Sync Missing Google Contacts</Text>
             )}
           </TouchableOpacity>
         </View>
