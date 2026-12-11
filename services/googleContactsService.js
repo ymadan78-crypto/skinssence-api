@@ -279,7 +279,7 @@ class GoogleContactsService {
   /**
    * Backfills all patients missing from Google Contacts without creating duplicates.
    */
-  async syncAllMissingPatients(patients = []) {
+  async syncAllMissingPatients(patients = [], onProgress = null) {
     const service = await this.getPeopleClient();
     if (!service) {
       return { success: false, reason: 'GOOGLE_AUTH_NOT_CONFIGURED', error: 'Google Contacts credentials not configured on server.' };
@@ -332,10 +332,12 @@ class GoogleContactsService {
         await service.people.createContact({ requestBody: contactPayload });
         existingPhones.add(tenDigits);
         synced++;
-        await new Promise(r => setTimeout(r, 150));
+        if (onProgress) onProgress({ totalPatients: patients.length, synced, skipped, failed });
+        await new Promise(r => setTimeout(r, 120));
       } catch (err) {
         failed++;
         errors.push(`${patient.skinssence_id || patient.id}: ${err.response?.data?.error?.message || err.message}`);
+        if (onProgress) onProgress({ totalPatients: patients.length, synced, skipped, failed });
       }
     }
 

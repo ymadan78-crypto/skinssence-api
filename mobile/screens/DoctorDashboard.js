@@ -150,11 +150,38 @@ export default function DoctorDashboard({ navigation }) {
         {},
         {
           headers: { Authorization: `Bearer ${token}` },
-          timeout: 120000
+          timeout: 30000
         }
       );
       const data = res.data || {};
-      if (data.success) {
+      if (data.started || data.alreadyRunning) {
+        // Poll status every 3s up to ~3 minutes while server runs in background
+        let finalStatus = null;
+        for (let i = 0; i < 60; i++) {
+          await new Promise(r => setTimeout(r, 3000));
+          const stRes = await axios.get(
+            'https://skinssence-api-1.onrender.com/api/admin/google-sync-status',
+            { headers: { Authorization: `Bearer ${token}` }, timeout: 15000 }
+          );
+          finalStatus = stRes.data;
+          if (finalStatus && !finalStatus.running) break;
+        }
+        if (finalStatus && !finalStatus.running) {
+          if (finalStatus.error) {
+            Alert.alert('Google Sync Notice', finalStatus.error);
+          } else {
+            Alert.alert(
+              'Google Contacts Sync Complete',
+              `Total Patients: ${finalStatus.totalPatients}\nNewly Saved: ${finalStatus.synced}\nAlready Saved / Skipped: ${finalStatus.skipped}\nFailed: ${finalStatus.failed || 0}`
+            );
+          }
+        } else {
+          Alert.alert(
+            'Sync Running in Background',
+            `Server is still syncing ${finalStatus?.totalPatients || data.totalPatients || ''} patients (Newly saved so far: ${finalStatus?.synced || 0}). You can continue using the app normally.`
+          );
+        }
+      } else if (data.success) {
         Alert.alert(
           'Google Contacts Sync Complete',
           `Total Patients: ${data.totalPatients}\nNewly Saved: ${data.synced}\nAlready Saved / Skipped: ${data.skipped}\nFailed: ${data.failed || 0}`

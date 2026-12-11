@@ -8765,19 +8765,87 @@ app.post('/api/admin/google-sync-test', authenticateToken, async (req, res) => {
   }
 });
 
-// Backfill all patients missing from Google Contacts (Admin/Doctor)
+let googleSyncJobState = {
+  running: false,
+  totalPatients: 0,
+  synced: 0,
+  skipped: 0,
+  failed: 0,
+  completedAt: null,
+  error: null
+};
+
+app.get('/api/admin/google-sync-status', authenticateToken, (req, res) => {
+  const role = (req.user?.role || '').toUpperCase();
+  if (role !== 'ADMIN' && role !== 'DOCTOR') {
+    return res.status(403).json({ error: 'Access denied' });
+  }
+  res.json(googleSyncJobState);
+});
+
+// Backfill all patients missing from Google Contacts (Admin/Doctor) - runs asynchronously to avoid HTTP timeout
 app.post('/api/admin/google-sync-all', authenticateToken, async (req, res) => {
   const role = (req.user?.role || '').toUpperCase();
   if (role !== 'ADMIN' && role !== 'DOCTOR') {
     return res.status(403).json({ error: 'Access denied' });
   }
+  if (googleSyncJobState.running) {
+    return res.json({
+      success: true,
+      alreadyRunning: true,
+      ...googleSyncJobState
+    });
+  }
   try {
     const patients = await db.allAsync(
       "SELECT id, skinssence_id, first_name, last_name, mobile, dob, gender, email, city FROM patients WHERE mobile IS NOT NULL AND TRIM(mobile) != '' ORDER BY id DESC"
     );
-    const result = await googleContactsService.syncAllMissingPatients(patients || []);
-    res.json(result);
+    const total = (patients || []).length;
+    googleSyncJobState = {
+      running: true,
+      totalPatients: total,
+      synced: 0,
+      skipped: 0,
+      failed: 0,
+      completedAt: null,
+      error: null
+    };
+
+    res.json({
+      success: true,
+      started: true,
+      totalPatients: total
+    });
+
+    googleContactsService.syncAllMissingPatients(patients || [], (prog) => {
+      googleSyncJobState = {
+        ...googleSyncJobState,
+        synced: prog.synced,
+        skipped: prog.skipped,
+        failed: prog.failed
+      };
+    }).then((result) => {
+      googleSyncJobState = {
+        running: false,
+        totalPatients: result.totalPatients ?? total,
+        synced: result.synced || 0,
+        skipped: result.skipped || 0,
+        failed: result.failed || 0,
+        completedAt: new Date().toISOString(),
+        error: result.success ? null : (result.error || result.reason || 'Sync failed')
+      };
+      console.log('[GoogleSync All Finished]', googleSyncJobState);
+    }).catch((err) => {
+      googleSyncJobState = {
+        ...googleSyncJobState,
+        running: false,
+        completedAt: new Date().toISOString(),
+        error: err.message
+      };
+      console.error('[GoogleSync All Error]', err);
+    });
   } catch (err) {
+    googleSyncJobState.running = false;
     console.error('[GoogleSync All Error]', err);
     res.status(500).json({ error: err.message });
   }
