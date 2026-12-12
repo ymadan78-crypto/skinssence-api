@@ -418,22 +418,7 @@ export default function EditBillModal({ visible, visitId, initialVisit, initialP
   };
 
   // --- Save Handler ---
-  const handleSaveBill = async () => {
-    if (!canEdit) {
-      Alert.alert('Permission Denied', restrictionReason || "Staff cannot edit previous days' bills.");
-      return;
-    }
-
-    if (procedures.some(p => !p.name || !p.name.trim())) {
-      Alert.alert('Invalid Procedure', 'Please make sure all procedures have a name or remove empty rows.');
-      return;
-    }
-
-    if (medicines.some(m => !m.name || !m.name.trim())) {
-      Alert.alert('Invalid Medicine', 'Please make sure all medicines have a name or remove empty rows.');
-      return;
-    }
-
+  const executeSaveBill = async () => {
     const isSplit = paymentMode === 'SPLIT';
     const cashAmt = parseFloat(splitCash) || 0;
     const upiAmt = parseFloat(splitUpi) || 0;
@@ -483,6 +468,42 @@ export default function EditBillModal({ visible, visitId, initialVisit, initialP
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleSaveBill = async () => {
+    if (!canEdit) {
+      Alert.alert('Permission Denied', restrictionReason || "Staff cannot edit previous days' bills.");
+      return;
+    }
+
+    if (procedures.some(p => !p.name || !p.name.trim())) {
+      Alert.alert('Invalid Procedure', 'Please make sure all procedures have a name or remove empty rows.');
+      return;
+    }
+
+    if (medicines.some(m => !m.name || !m.name.trim())) {
+      Alert.alert('Invalid Medicine', 'Please make sure all medicines have a name or remove empty rows.');
+      return;
+    }
+
+    const isSplit = paymentMode === 'SPLIT';
+    const cashAmt = parseFloat(splitCash) || 0;
+    const upiAmt = parseFloat(splitUpi) || 0;
+    const enteredPay = isSplit ? (cashAmt + upiAmt) : (parseFloat(amountReceived) || 0);
+
+    if (Math.abs(enteredPay - netPayable) >= 1) {
+      Alert.alert(
+        '⚠️ Payment Mismatch Alert',
+        `Net Payable is ₹${netPayable}, but Payment Received is ₹${enteredPay} (Difference: ₹${Math.abs(netPayable - enteredPay)}).\n\nSkinssence policy requires full payment without pending balance.`,
+        [
+          { text: 'Fix Payment', style: 'cancel' },
+          { text: 'Save Anyway', style: 'destructive', onPress: executeSaveBill }
+        ]
+      );
+      return;
+    }
+
+    executeSaveBill();
   };
 
   const formatDateDisplay = (dateStr) => {

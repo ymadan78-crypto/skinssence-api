@@ -944,6 +944,20 @@ function DailyDiaryScreenContent({ navigation, route }) {
                     </View>
                   </View>
 
+                  {/* PAYMENT MISMATCH ALERT BANNER */}
+                  {Array.isArray(diaryData?.payment_mismatches) && diaryData.payment_mismatches.length > 0 && (
+                    <View style={{ backgroundColor: '#fef2f2', borderColor: '#ef4444', borderWidth: 1.5, borderRadius: 8, padding: 10, marginBottom: 12 }}>
+                      <Text style={{ color: '#b91c1c', fontWeight: 'bold', fontSize: 13, marginBottom: 4 }}>
+                        ⚠️ Payment Mismatch Detected ({diaryData.payment_mismatches.length})
+                      </Text>
+                      {diaryData.payment_mismatches.map((mm, idx) => (
+                        <Text key={idx} style={{ color: '#991b1b', fontSize: 12 }}>
+                          • {mm.patient_name} ({mm.skinssence_id}) — Billed ₹{mm.billed_amount} vs Paid ₹{mm.paid_amount} (Diff: ₹{mm.difference})
+                        </Text>
+                      ))}
+                    </View>
+                  )}
+
                   {/* CATEGORY 1: PROCEDURE */}
                   <View style={styles.categoryRow}>
                     <View style={{ flex: 1 }}>

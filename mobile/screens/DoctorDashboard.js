@@ -1,5 +1,5 @@
 import React, { useState, useCallback } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Linking, ScrollView, RefreshControl, ActivityIndicator, Alert } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Linking, ScrollView, RefreshControl, ActivityIndicator, Alert, Vibration } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import axios from 'axios';
@@ -24,6 +24,7 @@ export default function DoctorDashboard({ navigation }) {
   const [backupLoading, setBackupLoading] = useState(false);
   const [syncContactsLoading, setSyncContactsLoading] = useState(false);
   const [clinicQrStatus, setClinicQrStatus] = useState({ completed: true, count: 0 });
+  const [bridalUrgentCount, setBridalUrgentCount] = useState(0);
 
   const checkHourlyReminder = async (count) => {
     try {
@@ -72,6 +73,29 @@ export default function DoctorDashboard({ navigation }) {
           checkHourlyReminder(pCount);
         }
       }
+      try {
+        const bridalRes = await axios.get('https://skinssence-api-1.onrender.com/api/bridal/hub', {
+          headers: { Authorization: `Bearer ${token}` }
+        });
+        const bUrgent = bridalRes.data?.stats?.urgent_count || 0;
+        setBridalUrgentCount(bUrgent);
+        if (bUrgent > 0) {
+          const todayKey = new Date().toISOString().slice(0, 10);
+          const lastBridalAlert = await AsyncStorage.getItem('@bridal_alert_date');
+          if (lastBridalAlert !== todayKey) {
+            await AsyncStorage.setItem('@bridal_alert_date', todayKey);
+            Vibration.vibrate([0, 220, 120, 220]);
+            Alert.alert(
+              '💍 Bridal Follow-Up Reminder',
+              `${bUrgent} bridal case${bUrgent === 1 ? '' : 's'} require urgent follow-up or have a wedding within 7 days.`,
+              [
+                { text: 'Later', style: 'cancel' },
+                { text: 'Open Bridal Hub', onPress: () => navigation.navigate('BridalHub') }
+              ]
+            );
+          }
+        }
+      } catch (eBridal) {}
     } catch (e) {
       console.log('Error loading doctor dashboard', e);
     } finally {
@@ -333,6 +357,11 @@ export default function DoctorDashboard({ navigation }) {
           </TouchableOpacity>
           <TouchableOpacity style={styles.listItem} onPress={() => navigation.navigate('UpcomingEvents')}>
             <Text style={styles.listText}>Upcoming Events (10 Days)</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={[styles.listItem, { backgroundColor: '#fdf2f8', paddingHorizontal: 8, borderRadius: 8, marginVertical: 4 }]} onPress={() => navigation.navigate('BridalHub')}>
+            <Text style={[styles.listText, { color: '#9d174d', fontWeight: 'bold' }]}>
+              💍 Bridal Hub & Follow-Ups{bridalUrgentCount > 0 ? `  (${bridalUrgentCount} Urgent)` : ''}
+            </Text>
           </TouchableOpacity>
           <TouchableOpacity style={[styles.listItem, { backgroundColor: '#fff7ed', paddingHorizontal: 8, borderRadius: 8, marginVertical: 4 }]} onPress={() => navigation.navigate('Leads')}>
             <Text style={[styles.listText, { color: '#c2410c', fontWeight: 'bold' }]}>🎯 Potential Clients / Leads & Follow-ups</Text>

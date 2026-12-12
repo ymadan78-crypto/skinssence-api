@@ -349,6 +349,14 @@ export default function TodayPatientsScreen({ navigation }) {
           </View>
         </View>
 
+        {item.payment_mismatch && (
+          <View style={{ backgroundColor: '#fef2f2', borderColor: '#ef4444', borderWidth: 1, borderRadius: 6, padding: 8, marginTop: 8 }}>
+            <Text style={{ color: '#b91c1c', fontWeight: 'bold', fontSize: 12 }}>
+              ⚠️ PAYMENT MISMATCH: Billed ₹{(item.net_payable ?? grandTotal).toFixed(0)} • Paid ₹{(item.amount_paid || 0).toFixed(0)} (Tap Edit Bill to fix)
+            </Text>
+          </View>
+        )}
+
         {/* FOLLOW-UP STATUS STRIP - Only shown when follow-up is pending */}
         {item.computed_followup_status === 'PENDING' && (
           <View style={{ 

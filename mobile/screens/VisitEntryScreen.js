@@ -404,7 +404,7 @@ export default function VisitEntryScreen({ route, navigation }) {
     }
   };
 
-  const handleSubmit = async () => {
+  const proceedToQrAndSubmit = () => {
     const isUpi = (formData.payment_mode === 'UPI' || formData.payment_mode === 'CASH + UPI');
     if (isUpi && upiAccount !== 'CLINIC' && !clinicQrCompleted) {
       Alert.alert(
@@ -434,6 +434,26 @@ export default function VisitEntryScreen({ route, navigation }) {
     }
 
     executeSubmit(upiAccount);
+  };
+
+  const handleSubmit = async () => {
+    const enteredPaid = formData.payment_mode === 'CASH + UPI'
+      ? ((parseFloat(splitCashAmount) || 0) + (parseFloat(splitUpiAmount) || 0))
+      : (parseFloat(formData.amount_received) || 0);
+
+    if (entryMode === 'STANDARD' && procedurePaidToday && formData.payment_mode !== 'PREPAID_WALLET' && netPayableToday - enteredPaid >= 1) {
+      Alert.alert(
+        '⚠️ Payment Mismatch / Pending Balance',
+        `Bill Net Payable is ₹${netPayableToday.toFixed(0)}, but Amount Received is ₹${enteredPaid.toFixed(0)} (Short by ₹${(netPayableToday - enteredPaid).toFixed(0)}).\n\nSkinssence policy is Full Payment or Advance only (no pending payment).`,
+        [
+          { text: 'Fix Payment', style: 'cancel' },
+          { text: 'Save Anyway', style: 'destructive', onPress: proceedToQrAndSubmit }
+        ]
+      );
+      return;
+    }
+
+    proceedToQrAndSubmit();
   };
 
   return (

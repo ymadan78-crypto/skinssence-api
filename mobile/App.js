@@ -29,6 +29,7 @@ import AddLeadScreen from './screens/AddLeadScreen';
 import LeadDetailScreen from './screens/LeadDetailScreen';
 import LeadFollowupsScreen from './screens/LeadFollowupsScreen';
 import TreatmentPlannerScreen from './screens/TreatmentPlannerScreen';
+import BridalHubScreen from './screens/BridalHubScreen';
 import axios from 'axios';
 
 
@@ -151,6 +152,7 @@ export default function App() {
         <Stack.Screen name="LeadDetail" component={LeadDetailScreen} />
         <Stack.Screen name="LeadFollowups" component={LeadFollowupsScreen} />
         <Stack.Screen name="TreatmentPlanner" component={TreatmentPlannerScreen} />
+        <Stack.Screen name="BridalHub" component={BridalHubScreen} />
       </Stack.Navigator>
 
       </NavigationContainer>

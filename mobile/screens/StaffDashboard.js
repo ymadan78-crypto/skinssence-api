@@ -25,6 +25,7 @@ export default function StaffDashboard({ navigation }) {
   const [followupModalVisible, setFollowupModalVisible] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [canSeeDailyDiary, setCanSeeDailyDiary] = useState(false);
+  const [bridalUrgentCount, setBridalUrgentCount] = useState(0);
   const [clinicQrStatus, setClinicQrStatus] = useState({ completed: true, count: 0 });
 
   const checkHourlyReminder = async (fCount, bCount, rCount, isSummaryDone) => {
@@ -115,6 +116,12 @@ export default function StaffDashboard({ navigation }) {
         setSummarySubmitted(sDone);
 
         checkHourlyReminder(pCount, bCount, rCount, sDone);
+        try {
+          const bridalRes = await axios.get('https://skinssence-api-1.onrender.com/api/bridal/hub', {
+            headers: { Authorization: `Bearer ${token}` }
+          });
+          setBridalUrgentCount(bridalRes.data?.stats?.urgent_count || 0);
+        } catch (eBridal) {}
       }
     } catch (e) {
       console.log('Error loading staff dashboard', e);
@@ -377,6 +384,12 @@ export default function StaffDashboard({ navigation }) {
 
           <TouchableOpacity style={[styles.card, { backgroundColor: '#eff6ff', borderColor: '#3b82f6', borderWidth: 1 }]} onPress={() => navigation.navigate('InventoryManagement')}>
             <Text style={[styles.cardText, { color: '#1d4ed8', fontWeight: 'bold' }]}>📦 Stock / Add Medicine</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity style={[styles.card, { backgroundColor: '#fdf2f8', borderColor: '#f9a8d4', borderWidth: 1.5 }]} onPress={() => navigation.navigate('BridalHub')}>
+            <Text style={[styles.cardText, { color: '#9d174d', fontWeight: 'bold' }]}>
+              💍 Bridal Hub{bridalUrgentCount > 0 ? ` (${bridalUrgentCount}🔴)` : ''}
+            </Text>
           </TouchableOpacity>
 
           <TouchableOpacity style={styles.card} onPress={() => navigation.navigate('UpcomingEvents')}>

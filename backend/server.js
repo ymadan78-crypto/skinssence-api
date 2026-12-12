@@ -927,6 +927,18 @@ db.run(`CREATE TABLE IF NOT EXISTS treatment_plan_milestones (
 db.run(`CREATE INDEX IF NOT EXISTS idx_treatment_plans_patient ON treatment_plans(patient_id)`, () => {});
 db.run(`CREATE INDEX IF NOT EXISTS idx_treatment_plan_milestones_plan ON treatment_plan_milestones(plan_id)`, () => {});
 
+db.run(`CREATE TABLE IF NOT EXISTS bridal_followups (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    plan_id INTEGER NOT NULL,
+    patient_id INTEGER NOT NULL,
+    action_type TEXT DEFAULT 'NOTE',
+    note TEXT,
+    milestone_id INTEGER,
+    staff_id INTEGER,
+    staff_name TEXT,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+)`, () => {});
+
 // Staff Daily Reports & Patient Review Requests Tables
 db.run(`CREATE TABLE IF NOT EXISTS patient_review_requests (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -2036,11 +2048,23 @@ app.post('/api/visits', authenticateToken, idempotencyMiddleware, async (req, re
         );
       }
 
+      // Recalculate true cumulative subtotal & net_payable when appending to an existing visit
+      let trueNetPayable = finalNetPayable;
+      if (existing_visit_id) {
+        const allProcsRow = await tx.get('SELECT COALESCE(SUM(amount), 0) as p_sum FROM procedures WHERE visit_id = ?', [visit_id]);
+        const allMedsRow = await tx.get('SELECT COALESCE(SUM(amount), 0) as m_sum FROM medicines WHERE visit_id = ?', [visit_id]);
+        const vRow = await tx.get('SELECT consultation_fee, discount_amount FROM visits WHERE id = ?', [visit_id]);
+        const trueSub = (parseFloat(vRow?.consultation_fee) || 0) + (parseFloat(allProcsRow?.p_sum) || 0) + (parseFloat(allMedsRow?.m_sum) || 0);
+        trueNetPayable = Math.max(0, trueSub - (parseFloat(vRow?.discount_amount) || 0));
+        await tx.run('UPDATE visits SET subtotal = ?, net_payable = ? WHERE id = ?', [trueSub, trueNetPayable, visit_id]);
+      }
+
       // Payments
       const payAmount = Math.max(0, parseFloat(amount_received) || 0);
       const prevRow = await tx.get('SELECT COALESCE(SUM(amount_received), 0) as already_paid FROM payments WHERE visit_id = ?', [visit_id]);
       const alreadyPaid = prevRow ? (parseFloat(prevRow.already_paid) || 0) : 0;
-      const netToRecord = payAmount - alreadyPaid;
+      const isIncrementalForExisting = Boolean(existing_visit_id && alreadyPaid > 0 && payAmount > 0 && (alreadyPaid + payAmount) <= (trueNetPayable + 0.01));
+      const netToRecord = isIncrementalForExisting ? payAmount : (payAmount - alreadyPaid);
 
       if (netToRecord > 0 && payment_mode !== 'PACKAGE_REDEMPTION') {
         if (payment_mode === 'PREPAID_WALLET') {
@@ -6195,9 +6219,30 @@ app.get('/api/admin/diary', authenticateToken, authorizeDiaryAccess, (req, res) 
                   [targetDate]
                 );
 
+                // Detect any billing/payment mismatches on visits for this date
+                const payment_mismatches = [];
+                visits.forEach(v => {
+                  const vProcsSum = procs.filter(p => p.visit_id === v.visit_id).reduce((s, p) => s + (parseFloat(p.amount) || 0), 0);
+                  const vMedsSum = meds.filter(m => m.visit_id === v.visit_id).reduce((s, m) => s + (parseFloat(m.amount) || 0), 0);
+                  const trueSubtotal = (parseFloat(v.consultation_fee) || 0) + vProcsSum + vMedsSum;
+                  const trueNet = Math.max(0, trueSubtotal - (parseFloat(v.discount_amount) || 0));
+                  const vPaid = payments.filter(pay => pay.visit_id === v.visit_id).reduce((s, p) => s + (parseFloat(p.amount_received) || 0), 0);
+                  if (Math.abs(vPaid - trueNet) >= 1 || Math.abs(trueSubtotal - (parseFloat(v.subtotal) || 0)) >= 1) {
+                    payment_mismatches.push({
+                      visit_id: v.visit_id,
+                      patient_name: `${v.first_name || ''} ${v.last_name || ''}`.trim() || 'Patient',
+                      skinssence_id: v.skinssence_id,
+                      billed_amount: trueNet,
+                      paid_amount: vPaid,
+                      difference: trueNet - vPaid
+                    });
+                  }
+                });
+
                 // Return combined daily response with session status, financial reports and staff submission
                 res.json({
                   date: targetDate,
+                  payment_mismatches,
                   active_session_num: sessionStatus.session_num,
                   can_transact: sessionStatus.can_transact,
                   active_session_name: sessionStatus.active_session_name,
@@ -6459,18 +6504,22 @@ app.get('/api/dashboard/today-visits', authenticateToken, (req, res) => {
                 bill_sent_at: v.bill_sent_at || null,
                 bill_sent_by: v.bill_sent_by || null,
                 consultation_fee: 0,
+                discount_total: 0,
+                net_payable: 0,
                 procedures: [],
                 medicines: [],
                 payments: [],
                 procedure_total: 0,
                 medicine_total: 0,
                 total_amount: 0,
-                amount_paid: 0
+                amount_paid: 0,
+                payment_mismatch: false
               });
             }
 
             const pat = patientMap.get(v.patient_id);
             pat.visit_ids.push(v.visit_id);
+            pat.discount_total += (parseFloat(v.discount_amount) || 0);
             if (v.bill_sent_at && !pat.bill_sent_at) {
               pat.bill_sent_at = v.bill_sent_at;
               pat.bill_sent_by = v.bill_sent_by;
@@ -6516,6 +6565,8 @@ app.get('/api/dashboard/today-visits', authenticateToken, (req, res) => {
             (errA, apptRows = []) => {
               const consolidated = Array.from(patientMap.values()).map(pat => {
                 pat.total_amount = pat.consultation_fee + pat.procedure_total + pat.medicine_total;
+                pat.net_payable = Math.max(0, pat.total_amount - (pat.discount_total || 0));
+                pat.payment_mismatch = Math.abs((pat.amount_paid || 0) - pat.net_payable) >= 1;
                 const appt = (apptRows || []).find(a => 
                   (a.patient_id && (a.patient_id === pat.skinssence_id || a.patient_id === String(pat.patient_id))) ||
                   (a.mobile && pat.mobile && a.mobile === pat.mobile)
@@ -9163,6 +9214,222 @@ app.delete('/api/treatment-plans/:id', authenticateToken, async (req, res) => {
       await tx.run('DELETE FROM treatment_plans WHERE id = ?', [planId]);
     });
     res.json({ message: 'Treatment plan deleted successfully' });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// --- BRIDAL HUB: CLOSE FOLLOW-UP, REMINDERS & STATISTICS ---
+app.get('/api/bridal/hub', authenticateToken, async (req, res) => {
+  try {
+    const todayStr = getISTDate();
+    const todayMs = new Date(`${todayStr}T00:00:00+05:30`).getTime();
+
+    const plans = await db.allAsync(`
+      SELECT tp.*, p.first_name, p.last_name, p.mobile, p.skinssence_id, p.wallet_balance
+      FROM treatment_plans tp
+      JOIN patients p ON tp.patient_id = p.id
+      WHERE UPPER(COALESCE(tp.plan_type, 'PRE_BRIDAL')) = 'PRE_BRIDAL'
+         OR LOWER(COALESCE(tp.event_name, '')) LIKE '%wed%'
+         OR LOWER(COALESCE(tp.event_name, '')) LIKE '%brid%'
+         OR LOWER(COALESCE(tp.plan_title, '')) LIKE '%brid%'
+      ORDER BY CASE WHEN tp.target_event_date IS NULL OR tp.target_event_date = '' THEN 1 ELSE 0 END,
+               tp.target_event_date ASC, tp.id DESC
+    `);
+
+    const planIds = (plans || []).map(p => p.id);
+    let milestones = [];
+    let followups = [];
+    if (planIds.length > 0) {
+      const ph = planIds.map(() => '?').join(',');
+      milestones = await db.allAsync(
+        `SELECT * FROM treatment_plan_milestones WHERE plan_id IN (${ph}) ORDER BY sequence_order ASC, id ASC`,
+        planIds
+      );
+      followups = await db.allAsync(
+        `SELECT * FROM bridal_followups WHERE plan_id IN (${ph}) ORDER BY id DESC`,
+        planIds
+      ).catch(() => []);
+    }
+
+    const cases = (plans || []).map(plan => {
+      const pName = `${plan.first_name || ''} ${plan.last_name || ''}`.trim() || 'Bride';
+      const pMilestones = (milestones || []).filter(m => m.plan_id === plan.id).map(m => {
+        let procs = [];
+        try { procs = JSON.parse(m.procedures_json || '[]'); } catch (e) {}
+        let daysToMilestone = null;
+        if (m.target_date) {
+          const mMs = new Date(`${m.target_date.slice(0, 10)}T00:00:00+05:30`).getTime();
+          if (!isNaN(mMs)) daysToMilestone = Math.round((mMs - todayMs) / 86400000);
+        }
+        const isDone = (m.status || '').toUpperCase() === 'COMPLETED';
+        return {
+          ...m,
+          procedures: procs,
+          days_until_due: daysToMilestone,
+          is_overdue: !isDone && daysToMilestone !== null && daysToMilestone < 0,
+          is_due_today: !isDone && daysToMilestone === 0
+        };
+      });
+
+      const completedCount = pMilestones.filter(m => (m.status || '').toUpperCase() === 'COMPLETED').length;
+      const totalCount = pMilestones.length;
+      const nextMilestone = pMilestones.find(m => (m.status || '').toUpperCase() !== 'COMPLETED') || null;
+      const overdueCount = pMilestones.filter(m => m.is_overdue).length;
+      const dueTodayCount = pMilestones.filter(m => m.is_due_today).length;
+
+      let daysToWedding = null;
+      if (plan.target_event_date) {
+        const wMs = new Date(`${plan.target_event_date.slice(0, 10)}T00:00:00+05:30`).getTime();
+        if (!isNaN(wMs)) daysToWedding = Math.round((wMs - todayMs) / 86400000);
+      }
+
+      let urgency = 'ON_TRACK';
+      if ((plan.status || '').toUpperCase() === 'COMPLETED' || (daysToWedding !== null && daysToWedding < 0)) {
+        urgency = 'COMPLETED';
+      } else if (overdueCount > 0 || dueTodayCount > 0 || (daysToWedding !== null && daysToWedding <= 7)) {
+        urgency = 'URGENT';
+      } else if (daysToWedding !== null && daysToWedding <= 30) {
+        urgency = 'THIS_MONTH';
+      }
+
+      const pFollowups = (followups || []).filter(f => f.plan_id === plan.id);
+      const lastFollowup = pFollowups.length > 0 ? pFollowups[0] : null;
+
+      return {
+        ...plan,
+        patient_name: pName,
+        days_to_wedding: daysToWedding,
+        urgency,
+        milestones: pMilestones,
+        completed_milestones: completedCount,
+        total_milestones: totalCount,
+        completion_percent: totalCount > 0 ? Math.round((completedCount / totalCount) * 100) : 0,
+        next_milestone: nextMilestone,
+        overdue_milestones: overdueCount,
+        due_today_milestones: dueTodayCount,
+        last_followup: lastFollowup,
+        followups: pFollowups.slice(0, 5)
+      };
+    });
+
+    const activeCases = cases.filter(c => c.urgency !== 'COMPLETED');
+    const stats = {
+      total_active: activeCases.length,
+      urgent_count: activeCases.filter(c => c.urgency === 'URGENT').length,
+      this_month_count: activeCases.filter(c => c.urgency === 'THIS_MONTH').length,
+      marrying_this_week: activeCases.filter(c => c.days_to_wedding !== null && c.days_to_wedding >= 0 && c.days_to_wedding <= 7).length,
+      overdue_milestones: activeCases.reduce((s, c) => s + (c.overdue_milestones || 0) + (c.due_today_milestones || 0), 0),
+      completed_count: cases.filter(c => c.urgency === 'COMPLETED').length,
+      total_package_value: activeCases.reduce((s, c) => s + (parseFloat(c.agreed_package_price) || parseFloat(c.total_estimated_value) || 0), 0),
+      total_advance_collected: activeCases.reduce((s, c) => s + (parseFloat(c.advance_amount) || 0), 0)
+    };
+
+    res.json({ today: todayStr, stats, cases });
+  } catch (err) {
+    console.error('Error in GET /api/bridal/hub:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Enroll or update an existing/older patient as a Bridal Case (even if wedding date wasn't set at registration)
+app.post('/api/bridal/enroll', authenticateToken, async (req, res) => {
+  const {
+    patient_id,
+    target_event_date,
+    plan_title = 'Customised Pre-Bridal Glow Protocol',
+    event_name = 'Wedding',
+    agreed_package_price = 0,
+    advance_amount = 0,
+    doctor_notes = ''
+  } = req.body;
+
+  if (!patient_id || !target_event_date) {
+    return res.status(400).json({ error: 'Patient and Wedding Date are required' });
+  }
+
+  try {
+    const todayStr = getISTDate();
+    const wDate = new Date(`${target_event_date.slice(0, 10)}T00:00:00+05:30`);
+    const tDate = new Date(`${todayStr}T00:00:00+05:30`);
+    const daysLeft = Math.max(1, Math.round((wDate.getTime() - tDate.getTime()) / 86400000));
+
+    const addDaysStr = (offset) => {
+      const d = new Date(wDate.getTime() - offset * 86400000);
+      if (d.getTime() < tDate.getTime()) return todayStr;
+      return d.toISOString().slice(0, 10);
+    };
+
+    const defaultMilestones = daysLeft >= 25 ? [
+      { title: 'Step 1: Skin Prep & Consultation / Peel', target_date: todayStr, days_before_event: daysLeft },
+      { title: 'Step 2: Mid-Protocol Medi-Facial / Laser', target_date: addDaysStr(14), days_before_event: 14 },
+      { title: 'Step 3: Final Bridal Glass Glow (Zero Downtime)', target_date: addDaysStr(3), days_before_event: 3 }
+    ] : [
+      { title: 'Step 1: Express Bridal Prep & Hydration', target_date: todayStr, days_before_event: daysLeft },
+      { title: 'Step 2: Final Bridal Glass Glow (Zero Downtime)', target_date: addDaysStr(2), days_before_event: 2 }
+    ];
+
+    let planId;
+    await db.withTransaction(async (tx) => {
+      const ins = await tx.run(`
+        INSERT INTO treatment_plans (
+          patient_id, plan_type, plan_title, event_name, target_event_date, start_date,
+          status, total_estimated_value, agreed_package_price, advance_amount, doctor_notes, created_by
+        ) VALUES (?, 'PRE_BRIDAL', ?, ?, ?, ?, 'ACTIVE', ?, ?, ?, ?, ?)
+      `, [
+        patient_id, plan_title, event_name, target_event_date.slice(0, 10), todayStr,
+        parseFloat(agreed_package_price) || 0, parseFloat(agreed_package_price) || 0,
+        parseFloat(advance_amount) || 0, doctor_notes || 'Enrolled via Bridal Hub', req.user?.id || null
+      ]);
+      planId = ins.lastID;
+
+      for (let i = 0; i < defaultMilestones.length; i++) {
+        const m = defaultMilestones[i];
+        await tx.run(`
+          INSERT INTO treatment_plan_milestones (
+            plan_id, sequence_order, milestone_title, target_date, days_before_event, procedures_json, status
+          ) VALUES (?, ?, ?, ?, ?, '[]', 'PLANNED')
+        `, [planId, i + 1, m.title, m.target_date, m.days_before_event]);
+      }
+    });
+
+    res.json({ message: 'Bridal case enrolled successfully!', plan_id: planId });
+  } catch (err) {
+    console.error('Error enrolling bridal case:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Log bridal follow-up call/WhatsApp/note and optionally mark next milestone complete
+app.post('/api/bridal/:planId/followup', authenticateToken, async (req, res) => {
+  const planId = parseInt(req.params.planId, 10);
+  const { patient_id, action_type = 'NOTE', note = '', milestone_id = null, mark_milestone_done = false } = req.body;
+  if (!planId || !patient_id) {
+    return res.status(400).json({ error: 'planId and patient_id are required' });
+  }
+
+  try {
+    await db.withTransaction(async (tx) => {
+      if (mark_milestone_done && milestone_id) {
+        await tx.run(
+          "UPDATE treatment_plan_milestones SET status = 'COMPLETED' WHERE id = ? AND plan_id = ?",
+          [milestone_id, planId]
+        );
+      }
+      await tx.run(`
+        INSERT INTO bridal_followups (plan_id, patient_id, action_type, note, milestone_id, staff_id, staff_name, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+      `, [
+        planId,
+        patient_id,
+        action_type,
+        note || (mark_milestone_done ? 'Milestone marked completed' : 'Follow-up logged'),
+        milestone_id || null,
+        req.user?.id || null,
+        req.user?.name || req.user?.username || 'Staff'
+      ]);
+    });
+    res.json({ message: 'Bridal follow-up recorded!' });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
