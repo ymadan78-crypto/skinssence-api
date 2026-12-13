@@ -9314,15 +9314,91 @@ app.get('/api/bridal/hub', authenticateToken, async (req, res) => {
     });
 
     const activeCases = cases.filter(c => c.urgency !== 'COMPLETED');
+
+    // Also include patients who marked upcoming_event = 1 at registration (skin_concerns) and don't have a treatment_plan yet
+    const existingPatientIds = new Set(cases.map(c => c.patient_id));
+    const eventRows = await db.allAsync(`
+      SELECT p.id as patient_id, p.first_name, p.last_name, p.mobile, p.skinssence_id, p.wallet_balance,
+             s.event_date, s.concerns, s.other_concern
+      FROM skin_concerns s
+      JOIN patients p ON s.patient_id = p.id
+      WHERE s.upcoming_event = 1
+        AND s.event_date IS NOT NULL
+        AND TRIM(s.event_date) != ''
+        AND UPPER(TRIM(s.event_date)) != 'NO'
+    `).catch(() => []);
+
+    const parseFlexibleEventDate = (raw) => {
+      if (!raw) return null;
+      const s = String(raw).trim();
+      if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+      const parts = s.split('/');
+      if (parts.length === 3) {
+        const a = parseInt(parts[0], 10);
+        const b = parseInt(parts[1], 10);
+        const y = parseInt(parts[2], 10);
+        if (y > 2000 && a >= 1 && b >= 1) {
+          // Stored as MM/DD/YYYY (e.g. 02/02/2027, 11/20/2026) or DD/MM/YYYY if a > 12
+          const month = a > 12 ? b : a;
+          const day = a > 12 ? a : b;
+          return `${y}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+        }
+      }
+      return null;
+    };
+
+    for (const er of (eventRows || [])) {
+      if (existingPatientIds.has(er.patient_id)) continue;
+      const isoDate = parseFlexibleEventDate(er.event_date);
+      let daysToWedding = null;
+      if (isoDate) {
+        const wMs = new Date(`${isoDate}T00:00:00+05:30`).getTime();
+        if (!isNaN(wMs)) daysToWedding = Math.round((wMs - todayMs) / 86400000);
+      }
+      if (daysToWedding !== null && daysToWedding < -30) continue; // skip very old past registration events
+
+      let urgency = 'ON_TRACK';
+      if (daysToWedding !== null && daysToWedding < 0) urgency = 'COMPLETED';
+      else if (daysToWedding !== null && daysToWedding <= 7) urgency = 'URGENT';
+      else if (daysToWedding !== null && daysToWedding <= 30) urgency = 'THIS_MONTH';
+
+      const pName = `${er.first_name || ''} ${er.last_name || ''}`.trim() || 'Patient';
+      cases.push({
+        id: `event_${er.patient_id}`,
+        patient_id: er.patient_id,
+        patient_name: pName,
+        mobile: er.mobile,
+        skinssence_id: er.skinssence_id,
+        wallet_balance: er.wallet_balance,
+        plan_type: 'PRE_BRIDAL',
+        plan_title: 'Registered with Upcoming Event',
+        event_name: 'Wedding / Event',
+        target_event_date: isoDate || er.event_date,
+        days_to_wedding: daysToWedding,
+        urgency,
+        milestones: [],
+        completed_milestones: 0,
+        total_milestones: 0,
+        completion_percent: 0,
+        next_milestone: null,
+        overdue_milestones: 0,
+        due_today_milestones: 0,
+        last_followup: null,
+        followups: [],
+        is_event_only: true
+      });
+    }
+
+    const allActive = cases.filter(c => c.urgency !== 'COMPLETED');
     const stats = {
-      total_active: activeCases.length,
-      urgent_count: activeCases.filter(c => c.urgency === 'URGENT').length,
-      this_month_count: activeCases.filter(c => c.urgency === 'THIS_MONTH').length,
-      marrying_this_week: activeCases.filter(c => c.days_to_wedding !== null && c.days_to_wedding >= 0 && c.days_to_wedding <= 7).length,
-      overdue_milestones: activeCases.reduce((s, c) => s + (c.overdue_milestones || 0) + (c.due_today_milestones || 0), 0),
+      total_active: allActive.length,
+      urgent_count: allActive.filter(c => c.urgency === 'URGENT').length,
+      this_month_count: allActive.filter(c => c.urgency === 'THIS_MONTH').length,
+      marrying_this_week: allActive.filter(c => c.days_to_wedding !== null && c.days_to_wedding >= 0 && c.days_to_wedding <= 7).length,
+      overdue_milestones: allActive.reduce((s, c) => s + (c.overdue_milestones || 0) + (c.due_today_milestones || 0), 0),
       completed_count: cases.filter(c => c.urgency === 'COMPLETED').length,
-      total_package_value: activeCases.reduce((s, c) => s + (parseFloat(c.agreed_package_price) || parseFloat(c.total_estimated_value) || 0), 0),
-      total_advance_collected: activeCases.reduce((s, c) => s + (parseFloat(c.advance_amount) || 0), 0)
+      total_package_value: allActive.reduce((s, c) => s + (parseFloat(c.agreed_package_price) || parseFloat(c.total_estimated_value) || 0), 0),
+      total_advance_collected: allActive.reduce((s, c) => s + (parseFloat(c.advance_amount) || 0), 0)
     };
 
     res.json({ today: todayStr, stats, cases });
