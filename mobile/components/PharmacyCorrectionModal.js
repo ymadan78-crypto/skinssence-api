@@ -24,7 +24,7 @@ export default function PharmacyCorrectionModal({ visible, visitId, onClose, onU
   const [customCFee, setCustomCFee] = useState('');
 
   // Available Payment Modes
-  const PAYMENT_MODES = ['CASH', 'UPI', 'CARD', 'WALLET'];
+  const PAYMENT_MODES = ['CASH', 'UPI (Store)', 'UPI (Clinic)', 'CARD', 'WALLET'];
 
   useEffect(() => {
     if (visible && visitId) {

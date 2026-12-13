@@ -699,7 +699,7 @@ export default function SmartPharmacyCameraModal({
                 <View style={styles.paymentModeRow}>
                   <Text style={styles.paymentModeLabel}>Payment Mode:</Text>
                   <View style={styles.modeButtonGroup}>
-                    {['CASH', 'UPI', 'CARD'].map(mode => (
+                    {['CASH', 'UPI (Store)', 'UPI (Clinic)', 'CARD'].map(mode => (
                       <TouchableOpacity
                         key={mode}
                         style={[

@@ -8407,11 +8407,13 @@ app.put('/api/admin/pharmacy/sales/:visit_id/payment-mode', authenticateToken, (
   const { payment_mode, reason } = req.body;
   if (!visitId) return res.status(400).json({ error: 'Invalid visit ID' });
 
-  const targetMode = (payment_mode || '').trim().toUpperCase();
-  const validModes = ['CASH', 'UPI', 'CARD', 'WALLET', 'BANK TRANSFER'];
-  if (!validModes.includes(targetMode)) {
-    return res.status(400).json({ error: `Invalid payment mode. Supported modes: ${validModes.join(', ')}` });
+  const rawMode = (payment_mode || '').trim();
+  const upperMode = rawMode.toUpperCase();
+  const validModes = ['CASH', 'UPI (STORE)', 'UPI (CLINIC)', 'UPI', 'CARD', 'WALLET', 'BANK TRANSFER'];
+  if (!validModes.includes(upperMode)) {
+    return res.status(400).json({ error: `Invalid payment mode. Supported modes: CASH, UPI (Store), UPI (Clinic), CARD, WALLET` });
   }
+  const targetMode = upperMode === 'UPI (STORE)' ? 'UPI (Store)' : (upperMode === 'UPI (CLINIC)' ? 'UPI (Clinic)' : upperMode);
 
   db.get(`SELECT * FROM visits WHERE id = ?`, [visitId], (errV, visit) => {
     if (errV) return res.status(500).json({ error: errV.message });

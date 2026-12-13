@@ -77,7 +77,7 @@ export default function EditBillModal({ visible, visitId, initialVisit, initialP
   const [amountReceived, setAmountReceived] = useState('0');
   const [splitCash, setSplitCash] = useState('0');
   const [splitUpi, setSplitUpi] = useState('0');
-  const [splitUpiMode, setSplitUpiMode] = useState('UPI'); // UPI, UPI (Clinic), UPI (Store)
+  const [splitUpiMode, setSplitUpiMode] = useState('UPI (Store)'); // UPI (Store), UPI (Clinic)
   const [reason, setReason] = useState('Staff/Doctor bill adjustment');
   const [autoSyncPayment, setAutoSyncPayment] = useState(true);
 
@@ -117,7 +117,7 @@ export default function EditBillModal({ visible, visitId, initialVisit, initialP
     setAmountReceived('0');
     setSplitCash('0');
     setSplitUpi('0');
-    setSplitUpiMode('UPI');
+    setSplitUpiMode('UPI (Store)');
     setReason('Staff/Doctor bill adjustment');
     setAutoSyncPayment(true);
     setShowProcPicker(false);
@@ -189,7 +189,7 @@ export default function EditBillModal({ visible, visitId, initialVisit, initialP
           setPaymentMode('SPLIT');
           setSplitCash(String(cashPay ? cashPay.amount_received : 0));
           setSplitUpi(String(upiPay ? upiPay.amount_received : 0));
-          setSplitUpiMode(upiPay ? upiPay.mode : 'UPI');
+          setSplitUpiMode(upiPay ? (upiPay.mode === 'UPI' ? 'UPI (Store)' : upiPay.mode) : 'UPI (Store)');
         }
       } else if (Array.isArray(v.payments) && v.payments.length > 0) {
         setPaymentMode((v.payments[0].mode || 'CASH').toUpperCase());
@@ -258,7 +258,7 @@ export default function EditBillModal({ visible, visitId, initialVisit, initialP
           setPaymentMode('SPLIT');
           setSplitCash(String(cashPay ? cashPay.amount_received : 0));
           setSplitUpi(String(upiPay ? upiPay.amount_received : 0));
-          setSplitUpiMode(upiPay ? upiPay.mode : 'UPI');
+          setSplitUpiMode(upiPay ? (upiPay.mode === 'UPI' ? 'UPI (Store)' : upiPay.mode) : 'UPI (Store)');
         } else {
           setPaymentMode('SPLIT');
           setSplitCash(String(pays[0]?.amount_received || 0));
@@ -273,7 +273,7 @@ export default function EditBillModal({ visible, visitId, initialVisit, initialP
           setSplitCash(String(half));
           setSplitUpi(String((v.net_payable || 0) - half));
         } else {
-          setPaymentMode(pMode);
+          setPaymentMode(pMode === 'UPI' ? 'UPI (Store)' : p.mode || 'CASH');
           setAmountReceived(String(p.amount_received !== undefined && p.amount_received !== null ? p.amount_received : (v.net_payable || 0)));
         }
       } else {
@@ -448,7 +448,7 @@ export default function EditBillModal({ visible, visitId, initialVisit, initialP
         payment_mode: paymentMode,
         split_payments: isSplit ? [
           { mode: 'CASH', amount: cashAmt },
-          { mode: splitUpiMode || 'UPI', amount: upiAmt }
+          { mode: splitUpiMode || 'UPI (Store)', amount: upiAmt }
         ] : null,
         amount_received: isSplit ? (cashAmt + upiAmt) : (parseFloat(amountReceived) || netPayable),
         reason: reason.trim() || 'Bill edited by user'
@@ -1063,7 +1063,7 @@ export default function EditBillModal({ visible, visitId, initialVisit, initialP
                 
                 <Text style={styles.fieldLabel}>Payment Mode</Text>
                 <View style={styles.paymentModesRow}>
-                  {['CASH', 'UPI', 'CARD', 'SPLIT'].map(mode => (
+                  {['CASH', 'UPI (Store)', 'UPI (Clinic)', 'CARD', 'SPLIT'].map(mode => (
                     <TouchableOpacity
                       key={mode}
                       disabled={!canEdit}
@@ -1139,7 +1139,7 @@ export default function EditBillModal({ visible, visitId, initialVisit, initialP
                     {/* UPI SUB-TYPE SELECTOR */}
                     <View style={styles.upiModeSelectorRow}>
                       <Text style={styles.upiSubLabel}>UPI Account:</Text>
-                      {['UPI', 'UPI (Clinic)', 'UPI (Store)'].map(um => (
+                      {['UPI (Store)', 'UPI (Clinic)'].map(um => (
                         <TouchableOpacity
                           key={um}
                           disabled={!canEdit}

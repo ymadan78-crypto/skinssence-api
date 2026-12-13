@@ -1644,9 +1644,10 @@ https://maps.app.goo.gl/isSTuVrYSsRjpKqj9`;
             <Text style={{fontSize: 18, fontWeight: 'bold', marginBottom: 10, color: '#5C0B0B'}}>Recharge Prepaid Package</Text>
             <Text style={{marginBottom: 10, color: '#555'}}>Enter the amount to add:</Text>
             <TextInput style={styles.modalInput} keyboardType="numeric" placeholder="Amount (Rs)" value={rechargeAmount} onChangeText={setRechargeAmount} />
-            <View style={{flexDirection: 'row', marginTop: 10, justifyContent: 'space-around'}}>
-              <TouchableOpacity onPress={() => setRechargeMode('CASH')} style={{padding: 10, backgroundColor: rechargeMode==='CASH' ? '#10b981' : '#eee', borderRadius: 5, flex: 1, marginRight: 5, alignItems: 'center'}}><Text style={{color: rechargeMode==='CASH' ? '#fff' : '#000', fontWeight: 'bold'}}>CASH</Text></TouchableOpacity>
-              <TouchableOpacity onPress={() => setRechargeMode('UPI')} style={{padding: 10, backgroundColor: rechargeMode==='UPI' ? '#3b82f6' : '#eee', borderRadius: 5, flex: 1, marginLeft: 5, alignItems: 'center'}}><Text style={{color: rechargeMode==='UPI' ? '#fff' : '#000', fontWeight: 'bold'}}>UPI</Text></TouchableOpacity>
+            <View style={{flexDirection: 'row', marginTop: 10, justifyContent: 'space-around', gap: 6}}>
+              <TouchableOpacity onPress={() => setRechargeMode('CASH')} style={{padding: 10, backgroundColor: rechargeMode==='CASH' ? '#10b981' : '#eee', borderRadius: 5, flex: 1, alignItems: 'center'}}><Text style={{color: rechargeMode==='CASH' ? '#fff' : '#000', fontWeight: 'bold', fontSize: 12}}>CASH</Text></TouchableOpacity>
+              <TouchableOpacity onPress={() => setRechargeMode('UPI (Store)')} style={{padding: 10, backgroundColor: rechargeMode==='UPI (Store)' ? '#3b82f6' : '#eee', borderRadius: 5, flex: 1, alignItems: 'center'}}><Text style={{color: rechargeMode==='UPI (Store)' ? '#fff' : '#000', fontWeight: 'bold', fontSize: 12}}>UPI (Store)</Text></TouchableOpacity>
+              <TouchableOpacity onPress={() => setRechargeMode('UPI (Clinic)')} style={{padding: 10, backgroundColor: rechargeMode==='UPI (Clinic)' ? '#6366f1' : '#eee', borderRadius: 5, flex: 1, alignItems: 'center'}}><Text style={{color: rechargeMode==='UPI (Clinic)' ? '#fff' : '#000', fontWeight: 'bold', fontSize: 12}}>UPI (Clinic)</Text></TouchableOpacity>
             </View>
             <View style={{flexDirection: 'row', justifyContent: 'flex-end', marginTop: 20}}>
               <TouchableOpacity onPress={() => setRechargeModalVisible(false)} style={{marginRight: 20, padding: 10}} disabled={isSubmitting}><Text style={{color: '#ef4444', fontWeight: 'bold', fontSize: 16}}>Cancel</Text></TouchableOpacity>
