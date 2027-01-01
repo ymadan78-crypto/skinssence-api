@@ -968,17 +968,56 @@ db.run(`CREATE INDEX IF NOT EXISTS idx_staff_daily_reports_date ON staff_daily_r
 db.run(`CREATE INDEX IF NOT EXISTS idx_patient_review_requests_pat ON patient_review_requests(patient_id)`, () => {});
 
 
-// Seed patient_s_number sequence from max existing patient ID if not yet seeded
-db.get(`
-  SELECT MAX(num) as max_num FROM (
-    SELECT CAST(SUBSTR(skinssence_id, 2) AS INTEGER) as num FROM patients WHERE skinssence_id LIKE 'S%'
-    UNION
-    SELECT CAST(SUBSTR(legacy_s_number, 2) AS INTEGER) as num FROM legacy_patients_master WHERE legacy_s_number LIKE 'S%'
-  )
-`, [], (err, row) => {
-  const maxNum = (row && row.max_num) ? Math.max(Number(row.max_num), 3247) : 3247;
-  db.run(`INSERT OR IGNORE INTO app_sequences (name, current_val) VALUES ('patient_s_number', ?)`, [maxNum], () => {});
-});
+// Helper: 2-digit year in IST (Asia/Kolkata) so rollover happens at midnight IST on Jan 1
+const getPatientIdYearCode = () => {
+  try {
+    const parts = new Intl.DateTimeFormat('en-IN', {
+      timeZone: 'Asia/Kolkata',
+      year: '2-digit'
+    }).formatToParts(new Date());
+    const yy = parts.find(p => p.type === 'year')?.value;
+    if (yy && /^\d{2}$/.test(yy)) return yy;
+  } catch (e) {}
+  return String(new Date().getFullYear()).slice(-2);
+};
+
+// Helper: Format yearly Skinssence ID as S<YY><NNNN> (e.g. S270001, S280001)
+const formatYearlyPatientId = (yearCode, seqVal) => {
+  return `S${yearCode}${String(seqVal).padStart(4, '0')}`;
+};
+
+// Seed current year's patient_s_number_<YY> sequence from any existing S<YY><4+ digits> IDs
+// Legacy IDs (e.g. S1..S3656) are left untouched and never matched by the ^S<YY>\d{4,}$ pattern
+(() => {
+  const yearCode = getPatientIdYearCode();
+  const seqName = `patient_s_number_${yearCode}`;
+  const prefix = `S${yearCode}`;
+  const pattern = new RegExp(`^S${yearCode}(\\d{4,})$`);
+
+  db.all(
+    `SELECT skinssence_id FROM patients WHERE skinssence_id LIKE ?`,
+    [`${prefix}%`],
+    (err, rows) => {
+      if (err) {
+        console.warn(`[SEQUENCE] Failed to inspect existing ${prefix}* IDs:`, err.message);
+        return;
+      }
+      let maxNum = 0;
+      for (const r of (rows || [])) {
+        const m = String(r.skinssence_id || '').trim().toUpperCase().match(pattern);
+        if (m) {
+          const n = parseInt(m[1], 10);
+          if (Number.isFinite(n) && n > maxNum) maxNum = n;
+        }
+      }
+      db.run(
+        `INSERT OR IGNORE INTO app_sequences (name, current_val) VALUES (?, ?)`,
+        [seqName, maxNum],
+        () => {}
+      );
+    }
+  );
+})();
 
 // Concurrency-safe atomic sequence allocator using SQLite/libSQL RETURNING
 const getNextSequenceVal = async (seqName, fallbackInitial = 1) => {
@@ -1236,21 +1275,34 @@ app.post('/api/auth/login', loginLimiter, handleLogin);
 
 // --- PATIENT ROUTES ---
 
-// Helper: Concurrency-safe Next Skinssence ID (e.g. S3247 -> S3248)
+// Helper: Concurrency-safe yearly Skinssence ID (e.g. S270001, S270002 ... S280001)
+// Legacy IDs (S1..S3656) remain untouched; new registrations start at 0001 each calendar year (IST)
+const allocateNextPatientId = async () => {
+  const yearCode = getPatientIdYearCode();
+  const seqName = `patient_s_number_${yearCode}`;
+  const nextVal = await getNextSequenceVal(seqName, 1);
+  return formatYearlyPatientId(yearCode, nextVal);
+};
+
 const generateNextId = (callback) => {
-  getNextSequenceVal('patient_s_number', 3247)
-    .then(nextVal => callback(`S${nextVal}`))
+  const yearCode = getPatientIdYearCode();
+  const prefix = `S${yearCode}`;
+  const pattern = new RegExp(`^S${yearCode}(\\d{4,})$`);
+
+  allocateNextPatientId()
+    .then(newId => callback(newId))
     .catch(err => {
       console.error('Sequence generator error, using max fallback:', err.message);
-      db.get(`
-        SELECT MAX(num) as max_num FROM (
-          SELECT CAST(SUBSTR(skinssence_id, 2) AS INTEGER) as num FROM patients WHERE skinssence_id LIKE 'S%'
-          UNION
-          SELECT CAST(SUBSTR(legacy_s_number, 2) AS INTEGER) as num FROM legacy_patients_master WHERE legacy_s_number LIKE 'S%'
-        )
-      `, (errF, row) => {
-        const maxNum = (row && row.max_num) ? Math.max(Number(row.max_num), 3247) : 3247;
-        callback(`S${maxNum + 1}`);
+      db.all(`SELECT skinssence_id FROM patients WHERE skinssence_id LIKE ?`, [`${prefix}%`], (errF, rows) => {
+        let maxNum = 0;
+        for (const r of (rows || [])) {
+          const m = String(r.skinssence_id || '').trim().toUpperCase().match(pattern);
+          if (m) {
+            const n = parseInt(m[1], 10);
+            if (Number.isFinite(n) && n > maxNum) maxNum = n;
+          }
+        }
+        callback(formatYearlyPatientId(yearCode, maxNum + 1));
       });
     });
 };
@@ -1276,8 +1328,7 @@ app.post('/api/patients', authenticateToken, idempotencyMiddleware, async (req, 
   }
 
   try {
-    const nextVal = await getNextSequenceVal('patient_s_number', 3247);
-    const newSkinssenceId = `S${nextVal}`;
+    const newSkinssenceId = await allocateNextPatientId();
 
     const chargeConsultation = req.body.charge_consultation !== false && req.body.charge_consultation !== 'false';
     const cFee = chargeConsultation ? (parseFloat(req.body.consultation_fee) !== undefined && !isNaN(parseFloat(req.body.consultation_fee)) ? parseFloat(req.body.consultation_fee) : 400) : 0;
@@ -8217,7 +8268,7 @@ app.locals.writeAudit = writeAudit;
 
 // --- LEAD MANAGEMENT ROUTES (PHASE 1) ---
 const { setupLeadRoutes } = require('./leadsRoutes');
-setupLeadRoutes(app, db, authenticateToken, writeAudit);
+setupLeadRoutes(app, db, authenticateToken, writeAudit, generateNextId);
 
 
 // ============================================================

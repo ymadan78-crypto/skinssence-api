@@ -28,7 +28,7 @@ function getTodayString() {
   return `${year}-${month}-${day}`;
 }
 
-function setupLeadRoutes(app, db, authenticateToken, writeAudit) {
+function setupLeadRoutes(app, db, authenticateToken, writeAudit, sharedGenerateNextPatientId) {
   // -------------------------------------------------------------
   // 1. DATABASE SCHEMA INITIALIZATION (ADDITIVE & SAFE)
   // -------------------------------------------------------------
@@ -136,17 +136,32 @@ function setupLeadRoutes(app, db, authenticateToken, writeAudit) {
     });
   };
 
-  // Helper: Generate next Patient S-ID (reuses logic from server.js)
+  // Helper: Generate next Patient S-ID (uses shared yearly atomic generator S<YY><NNNN> from server.js)
   const generateNextPatientId = (callback) => {
-    db.get(`
-      SELECT MAX(num) as max_num FROM (
-        SELECT CAST(SUBSTR(skinssence_id, 2) AS INTEGER) as num FROM patients WHERE skinssence_id LIKE 'S%'
-        UNION
-        SELECT CAST(SUBSTR(legacy_s_number, 2) AS INTEGER) as num FROM legacy_patients_master WHERE legacy_s_number LIKE 'S%'
-      )
-    `, [], (err, row) => {
-      const maxNum = (row && row.max_num) ? row.max_num : 3107;
-      callback(`S${maxNum + 1}`);
+    if (typeof sharedGenerateNextPatientId === 'function') {
+      return sharedGenerateNextPatientId(callback);
+    }
+    let yearCode = String(new Date().getFullYear()).slice(-2);
+    try {
+      const parts = new Intl.DateTimeFormat('en-IN', {
+        timeZone: 'Asia/Kolkata',
+        year: '2-digit'
+      }).formatToParts(new Date());
+      const yy = parts.find(p => p.type === 'year')?.value;
+      if (yy && /^\d{2}$/.test(yy)) yearCode = yy;
+    } catch (e) {}
+    const prefix = `S${yearCode}`;
+    const pattern = new RegExp(`^S${yearCode}(\\d{4,})$`);
+    db.all(`SELECT skinssence_id FROM patients WHERE skinssence_id LIKE ?`, [`${prefix}%`], (err, rows) => {
+      let maxNum = 0;
+      for (const r of (rows || [])) {
+        const m = String(r.skinssence_id || '').trim().toUpperCase().match(pattern);
+        if (m) {
+          const n = parseInt(m[1], 10);
+          if (Number.isFinite(n) && n > maxNum) maxNum = n;
+        }
+      }
+      callback(`S${yearCode}${String(maxNum + 1).padStart(4, '0')}`);
     });
   };
 
